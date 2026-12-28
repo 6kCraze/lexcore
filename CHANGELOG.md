@@ -7,6 +7,9 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- Read user-saved India Code sections offline from `LEXCORE_INDIACODE_DIR`. Current and
+  legacy Act links identify the same local file. Only hashes and metadata are kept (#35).
+
 - The `lexcore-cite` skill treats a provision whose text ends mid-sentence (without closing
   punctuation, or with "—", ":" or "if") as an opening clause: it fetches the provision's
   `children` and quotes them together, and never calls the text truncated without checking them
