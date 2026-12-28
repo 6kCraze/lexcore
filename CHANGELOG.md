@@ -7,6 +7,8 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- README: the alt text of the terminal image now gives the counts the image shows, 40 documents
+  and 12,160 provisions verified (#137).
 - `lexcore list --stale` and `drift_status` now flag future check dates as stale (#5).
 
 - `corpus/MANIFEST.json` has a top-level `corpus_digest`, one sha256 for the whole corpus
