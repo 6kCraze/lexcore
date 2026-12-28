@@ -7,6 +7,9 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- Keep numbered paragraphs under their own unnumbered eCFR definitions when numbering
+  restarts, as in 17 CFR 40.1 (#166).
+
 - Pin 13 CFTC sections from 17 CFR Parts 38 and 40 for designated contract markets and
   product review, including event contracts. Add both parts to the US register. Section 40.1
   and Part 38 Appendix C remain unpinned (#115).
