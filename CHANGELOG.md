@@ -63,6 +63,8 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
   document order, and the MCP tests cover it with FSMA s21(1) and its paragraphs (a) and (b).
 - README: the alt text of the terminal image now gives the counts the image shows, 40 documents
   and 12,160 provisions verified (#137).
+- `llms.txt`, README and AGENTS.md: the command list and the layout blocks name every command,
+  formalisation, module and script (#148).
 - `lexcore list --stale` and `drift_status` now flag future check dates as stale (#5).
 
 - `corpus/MANIFEST.json` has a top-level `corpus_digest`, one sha256 for the whole corpus
