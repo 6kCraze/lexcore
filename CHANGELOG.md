@@ -7,6 +7,8 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- Add an independent Lean kernel-replay CI job using `lean-action` with `--wfail`, axiom audit,
+  `leanchecker` and `nanoda`. It fails if `nanoda` stops reporting success (#61).
 - Pin EU MAR (Regulation (EU) No 596/2014, CELEX 32014R0596) through the eurlex connector:
   633 provisions, consolidated 2026-06-05 (#106).
 
