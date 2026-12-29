@@ -7,6 +7,11 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- Add the `lexcore-ref/1` citation-reference schema (`schemas/lexcore-ref-1.json`) and
+  `lexcore verify-ref`, which reports each stored reference as `ok`, `changed`, `unknown` or
+  `malformed` and exits `0`, `1` or `2` (`2` takes precedence over `1`). Unknown fields are
+  ignored; consumer fields should use an `x_` prefix. Documented in SEMANTICS.md and
+  `lexcore guide` (#111).
 - Add a reproducible identifier crosswalk between lexcore's 37 pinned 17 CFR sections
   and lean-us-law. The [report](docs/ecosystem/lean-us-law-crosswalk.md) and
   [full JSON mapping](docs/ecosystem/lean-us-law-crosswalk.json) record section ids,
