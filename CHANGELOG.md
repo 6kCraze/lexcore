@@ -7,6 +7,10 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- Formalise MiFID II Article 16(7) recording, notification, telephone-service, private-equipment,
+  durable-medium, client-access and retention duties in `Lexcore/EU/MiFID2/Art16_7.lean`, with
+  observations and a JSON facts-file evaluator documented in
+  [`docs/integrations/mifid2-art16-7.md`](docs/integrations/mifid2-art16-7.md) (#188).
 - Add the read-only MCP tool `verify_refs`, which checks `lexcore-ref/1` references and returns
   the same report as `lexcore verify-ref --json` because it uses the same code. `llms.txt` now
   lists `verify-ref` in the CLI commands (#111).
