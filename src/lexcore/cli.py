@@ -1,16 +1,21 @@
-"""``lexcore`` command line: verify, list, show, fetch, gen-lean, registry, observations,
-check-imports, mcp, guide."""
+"""``lexcore`` command line: verify, verify-ref, list, show, fetch, gen-lean, registry,
+observations, eval, check-imports, mcp, guide."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from . import drift, leangen, registry
 from .corpus import CorpusError, default_corpus_dir
 from .ingest.manifest import load_manifest
+from .refs import report, verify_refs
 from .verify import verify
 
 
@@ -33,6 +38,41 @@ def cmd_verify(a) -> int:
             f"{rep.withheld} with text withheld under their licence)"
         )
     return 0 if rep.ok else 1
+
+
+def cmd_verify_ref(a) -> int:
+    if a.file == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            text = Path(a.file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"lexcore verify-ref: cannot read {a.file}: {e}", file=sys.stderr)
+            return 2
+    results = verify_refs(a.corpus, text)
+    rep = report(results)
+    counts = rep["summary"]
+    if a.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        for result in results:
+            if result.status == "malformed":
+                print(f"malformed  line {result.line}: {result.error}")
+            else:
+                line = f"{result.status}  {result.id}"
+                if result.notes:
+                    line += f"  ({', '.join(result.notes)})"
+                print(line)
+        print(
+            f"{counts['ok']} ok, {counts['changed']} changed, "
+            f"{counts['unknown']} unknown, {counts['malformed']} malformed"
+        )
+    if not results:
+        print("lexcore verify-ref: no references", file=sys.stderr)
+        return 2
+    if counts["malformed"]:
+        return 2
+    return 1 if counts["changed"] or counts["unknown"] else 0
 
 
 def cmd_list(a) -> int:
@@ -202,6 +242,61 @@ def cmd_observations(a) -> int:
     return 0
 
 
+_EVAL_RUNNER = """\
+import Lexcore.Eval
+import {module}
+
+def main (args : List String) : IO UInt32 :=
+  Lexcore.Eval.run {module}.pack args
+"""
+
+
+def cmd_eval(a) -> int:
+    """Evaluate a formalisation's pack on a JSON facts file, through the Lean evaluator."""
+    root = _root(a.corpus)
+    reg = registry.load(root)
+    mods = [m.get("module") for m in reg.get("modules", [])]
+    if a.module not in mods:
+        print(f"error: unknown module {a.module!r}: not in index/registry.json", file=sys.stderr)
+        return 2
+    facts = Path(a.facts)
+    if not facts.is_file():
+        print(f"error: cannot read {facts}: no such file", file=sys.stderr)
+        return 2
+    lake = shutil.which("lake")
+    if lake is None:
+        print(
+            "error: lake not found on PATH - install the Lean 4 toolchain with elan "
+            "(https://lean-lang.org/lean4/doc/setup/), then run lake build",
+            file=sys.stderr,
+        )
+        return 2
+    fd, name = tempfile.mkstemp(prefix=".lexcore-eval-", suffix=".lean", dir=root)
+    runner = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(_EVAL_RUNNER.replace("{module}", a.module))
+        proc = subprocess.run(
+            [
+                lake,
+                "env",
+                "lean",
+                "--run",
+                str(runner),
+                "--text" if a.text else "--json",
+                str(facts.resolve()),
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        runner.unlink(missing_ok=True)
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
+    return proc.returncode if proc.returncode in (0, 1, 2, 3) else 2
+
+
 def cmd_check_imports(a) -> int:
     from .checks import check
 
@@ -244,6 +339,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("verify", help="re-hash everything against the manifest")
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("verify-ref", help="check stored citation references against the corpus")
+    s.add_argument("file", nargs="?", default="-", help="JSON Lines file, or - for stdin")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_verify_ref)
 
     s = sub.add_parser("list", help="list corpus documents")
     s.add_argument("--stale", action="store_true", help="only documents not checked recently")
@@ -295,6 +395,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="output format (default: text)",
     )
     s.set_defaults(func=cmd_observations)
+
+    s = sub.add_parser("eval", help="evaluate a formalisation on a JSON facts file")
+    s.add_argument("module", help="module name in index/registry.json")
+    s.add_argument("--facts", required=True, help="JSON object keyed by fact name")
+    s.add_argument("--text", action="store_true", help="rule-by-rule text report instead of JSON")
+    s.set_defaults(func=cmd_eval)
 
     s = sub.add_parser(
         "check-imports", help="every Lean module imported; every corpus module has its header"

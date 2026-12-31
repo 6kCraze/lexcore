@@ -32,6 +32,25 @@ you do.
 }
 ```
 
+### eCFR provision IDs
+
+Select an appendix through its part, for example `17 CFR Part 38 Appendix C`. A bare
+`Appendix C` is ambiguous because different parts can reuse the same label. The connector
+requires one matching appendix directly under the part and uses the appendix's own version
+date. The root ID is `ecfr:17-CFR-38-appC`, with the heading from `HEAD`. Paragraph labels
+extend the ID as they do for sections. For example, `ecfr:17-CFR-38-appC(c)(4)(i)(A)`
+is a child of `ecfr:17-CFR-38-appC(c)(4)(i)`. Unnumbered bullets stay in the preceding
+paragraph's text in source order and have no separate IDs.
+
+In a definitions section, an unnumbered italic term followed by *means*, *includes*,
+*shall mean* or *shall include* starts a new list under `[def:<slug>]`. To form the slug,
+lowercase the term, replace each run of characters outside ASCII letters, digits and periods
+with one hyphen, then trim leading and trailing hyphens. If a definition slug or paragraph ID
+repeats in the same scope, the first occurrence keeps its ID. Later occurrences get a
+`[dup-N]` suffix, numbered from 2 in document order. Children retain the full definition ID.
+For example, the first item under a second *Swap* is `[def:swap][dup-2](1)`, while
+*Swap 2* has its own ID, `[def:swap-2]`.
+
 ### Container provisions
 
 Some rows have no text of their own: an article, regulation or section whose text sits in its
@@ -105,6 +124,53 @@ jq -j '[.docs[] | "\(.path) \(.content_digest)"] | sort | join("\n")' corpus/MAN
 It changes when a document is added, removed or renamed, or when a provision's id, hash or
 position changes. It does not change with the code, or with the other manifest fields, such as
 `checked_at`, `as_of` and `licence`. `lexcore verify` recomputes it and fails if it does not match.
+
+## Citation references (lexcore-ref/1)
+
+A common format for other projects to store citations and later check that the cited text has not
+changed. The JSON Schema is `schemas/lexcore-ref-1.json`.
+
+```json
+{
+  "schema": "lexcore-ref/1",
+  "id": "ecfr:17-CFR-230.144",
+  "sha256": "a6bdef99d93193d6e28e45be2c27108f4fc97bec2e9eee1bedf6c53be04954fd",
+  "doc": "17 CFR 230.144",
+  "as_of": "2022-07-11",
+  "content_digest": "83b0b4ab036c0814c6654b6bb831d243ae095f5c3cb4b01f36f974d5fe169e8f",
+  "source_url": "https://www.ecfr.gov/current/title-17/section-230.144",
+  "licence": "public-domain",
+  "x_pack": "example-pack"
+}
+```
+
+`id` and `sha256` are required. `schema` (when present, `lexcore-ref/1`), `doc`, `as_of`,
+`content_digest`, `source_url` and `licence` are optional.
+
+- `sha256` is compared with the provision's `sha256` in the corpus.
+- `doc`, `as_of`, `source_url` and `licence` are compared with the provision in the corpus.
+- `content_digest` is compared with the document's `content_digest` in `corpus/MANIFEST.json`.
+
+Unknown fields are ignored. Fields of your own are recommended to start with `x_`, so they do not
+clash with fields that a later lexcore-ref version adds.
+
+`lexcore verify-ref` checks one JSON object or a JSON Lines file. It reads stdin when `FILE` is
+omitted or is `-`. Each reference is reported as:
+
+- `ok`: the id is in the corpus and the `sha256` matches;
+- `changed`: the id is in the corpus and the `sha256` differs;
+- `unknown`: the id is not in the corpus;
+- `malformed`: the line cannot be parsed or fails validation, with the reason and line number.
+
+For `ok`, any present optional field that differs is noted as `<field> differs`. The command never
+prints provision text. `--json` prints the results and summary as JSON.
+
+Exit codes:
+
+- `0`: every reference is `ok`.
+- `1`: at least one reference is `changed` or `unknown`, and none is `malformed`.
+- `2`: the input cannot be read, a line is `malformed`, or there are no references. This takes
+  precedence over `1`, because the batch was not fully checked.
 
 ## Rules, exceptions and conditions
 

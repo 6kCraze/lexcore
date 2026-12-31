@@ -1,11 +1,12 @@
 """eCFR connector (US Code of Federal Regulations; public domain).
 
-Content: eCFR's XML (GPO "DIV8" section markup). The versioner API's ``/full/`` endpoint is the
-natural source but ``www.ecfr.gov/robots.txt`` disallows ``/api/versioner/v1/full/`` for all user
+Content: eCFR XML (GPO DIV8 sections and DIV9 part appendices). The versioner API's
+``/full/`` endpoint is the natural source, but
+``www.ecfr.gov/robots.txt`` disallows ``/api/versioner/v1/full/`` for all user
 agents, so by default we read the same daily eCFR XML from the GovInfo bulk-data repository
 (``govinfo.gov/bulkdata/ECFR/title-N/ECFR-titleN.xml``, robots-permitted) and use the versioner
 ``/versions/`` endpoint (permitted) only for version dates. If robots ever permits ``/full/``,
-the connector uses it, which also enables historical ``as_of`` dates.
+sections can also use historical ``as_of`` dates. Appendices use current bulk XML only.
 
 Segmentation goes to paragraph level. CFR paragraphs are a flat list of ``<P>`` elements whose
 hierarchy is implied by their labels: (a) > (1) > (i) > (A) > (<I>1</I>) > (<I>i</I>). Ambiguous
@@ -16,16 +17,19 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
+from urllib.parse import quote
 
 from lxml import etree
 
 from ..core import DocMeta, Draft, Resolver, finalize
 from ..markers import RefHit
+from ..normalize import slugify
 
 LICENCE = "public-domain"
-VERSIONS_URL = "https://www.ecfr.gov/api/versioner/v1/versions/title-{title}.json?section={section}"
+VERSIONS_URL = "https://www.ecfr.gov/api/versioner/v1/versions/title-{title}.json"
 FULL_URL = "https://www.ecfr.gov/api/versioner/v1/full/{date}/title-{title}.xml?section={section}"
 BULK_URL = "https://www.govinfo.gov/bulkdata/ECFR/title-{title}/ECFR-title{title}.xml"
 SECTION_URL = "https://www.ecfr.gov/current/title-{title}/section-{section}"
@@ -34,11 +38,16 @@ ITALIC_TAGS = {"I", "E"}  # <E T="03"> is italic in GPO markup; <E T="01"> etc. 
 SKIP_TAGS = {"HEAD", "CITA", "EDNOTE", "SECAUTH", "AUTH", "SOURCE", "APPRO", "EFFDNOT", "FTNT"}
 _O, _C = "\x01", "\x02"  # italic open/close sentinels inside flattened paragraph text
 
+_APPENDIX_DOC = re.compile(r"\s*(\d+)\s*CFR\s+Part\s+(\d+)\s+Appendix\s+([A-Z0-9]+)\s*", re.I)
+
 
 def parse_doc(doc: str) -> tuple[str, str]:
     m = re.fullmatch(r"\s*(\d+)\s*CFR\s*(?:§\s*)?([\w.\-()]+)\s*", doc, re.I)
     if not m:
-        raise ValueError(f"expected an eCFR doc like '17 CFR 240.15l-1', got {doc!r}")
+        raise ValueError(
+            f"expected a section like '17 CFR 240.15l-1' or a part-qualified appendix "
+            f"like '17 CFR Part 38 Appendix C', got {doc!r}"
+        )
     return m.group(1), m.group(2)
 
 
@@ -250,6 +259,8 @@ _INSTR_RE = re.compile(
 )
 
 _DEF_HEAD = re.compile(r"\bdefinitions?\b|\bterms used\b|\bmeaning of\b", re.I)
+# An unnumbered definition starts with an italic term, not just any italic emphasis.
+_DEF_TERM = re.compile(rf"^{_O}([^{_C}]+){_C}\s+(?:shall\s+)?(?:means?|includes?)\b", re.I)
 _DEF_TEXT = re.compile(
     r"^(?:An?\s+|The\s+terms?\s+)?[“\"]?[A-Z][^.;:]{0,150}?[”\"]?\s+(?:means|shall\s+mean|has\s+the\s+meaning|"
     r"includes|shall\s+include)\b"
@@ -264,8 +275,10 @@ def _target_path(target: str, known_paths: set[tuple[str, ...]]) -> tuple[str, .
     return path if path else (() if not labels else None)
 
 
-def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]:
-    section = re.sub(r"^§+\s*", "", div.get("N", "")).strip()
+def segment_section(
+    div, title: str, as_of: str, source_url: str, *, root_key: str | None = None
+) -> list[Draft]:
+    section = root_key or re.sub(r"^§+\s*", "", div.get("N", "")).strip()
     head_el = div.find("HEAD")
     sec_heading = ""
     if head_el is not None:
@@ -284,7 +297,8 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
         headings=[sec_heading],
     )
     drafts: list[Draft] = [root]
-    by_path: dict[tuple[str, ...], Draft] = {(): root}
+    scope = root  # The section or unnumbered definition that owns the current list.
+    by_path: dict[tuple[str, ...], Draft] = {(): scope}
     para_heading: dict[tuple[str, ...], str] = {}
     stack: list[Level] = []
     current: Draft = root
@@ -310,26 +324,39 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
 
     def first_label(i: int) -> tuple[str, bool] | None:
         for kind, val in items[i + 1 :]:
-            if kind == "P":
-                labs, _, _ = split_labels(val)  # type: ignore[arg-type]
+            if kind == "P" and isinstance(val, str):
+                labs, _, _ = split_labels(val)
                 if labs:
                     return labs[0]
-                if _INSTR_RE.match(plain(val)):  # type: ignore[arg-type]
+                if _INSTR_RE.match(plain(val)) or (is_def_section and _DEF_TERM.match(val)):
                     return None
         return None
 
-    def new_child_note(target: tuple[str, ...] | None, tag: str, text: str, heading: str) -> Draft:
-        tgt_path = target if target is not None else current_path
-        parent = by_path.get(tgt_path, current)
+    occurrences: Counter[str] = Counter()
+
+    def duplicate_suffix(base: str) -> str:
+        occurrences[base] += 1
+        n = occurrences[base]
+        return f"[dup-{n}]" if n > 1 else ""
+
+    def new_child(parent: Draft, tag: str, text: str, heading: str, kind: str) -> Draft:
         base = f"{parent.id}[{tag}]"
-        nid, n = base, 1
-        while nid in {d.id for d in drafts}:
-            n += 1
-            nid = f"{parent.id}[{tag}-{n}]"
+        if kind == "definition":
+            # Keep the suffix outside the slug so "Swap 2" can still use [def:swap-2].
+            suffix = duplicate_suffix(base)
+            nid = base + suffix
+            part = tag + suffix
+        else:
+            # Notes and instructions retain their existing [note-2] form.
+            nid, part, n = base, tag, 1
+            while nid in {d.id for d in drafts}:
+                n += 1
+                part = f"{tag}-{n}"
+                nid = f"{parent.id}[{part}]"
         d = Draft(
             id=nid,
-            path=[*parent.path, nid[len(parent.id) :].strip("[]")],
-            kind="guidance",
+            path=[*parent.path, part],
+            kind=kind,
             heading=heading,
             text=text,
             source_url=source_url,
@@ -337,6 +364,10 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
         )
         drafts.append(d)
         return d
+
+    def new_child_note(target: tuple[str, ...] | None, tag: str, text: str, heading: str) -> Draft:
+        tgt_path = target if target is not None else current_path
+        return new_child(by_path.get(tgt_path, current), tag, text, heading, "guidance")
 
     for i, (kind, val) in enumerate(items):
         if kind == "NOTE":
@@ -363,6 +394,16 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
         labels, heading, body = split_labels(s)
         if not labels:
             p = plain(s)
+            if is_def_section and (match := _DEF_TERM.match(s)):
+                # Each term owns a fresh list, even when the preceding list ended at (1).
+                term = match.group(1).strip()
+                tag = "def:" + slugify(term.lower())
+                scope = new_child(root, tag, p, term, "definition")
+                current = attach_to = scope
+                current_path = ()
+                by_path = {(): scope}
+                stack.clear()
+                continue
             mi = _INSTR_RE.match(p)
             if mi:
                 tgt = _target_path(mi.group("target"), set(by_path))
@@ -381,7 +422,7 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
             nxt = labels[j + 1] if j + 1 < len(labels) else first_label(i)
             stack = place_label(stack, lab[0], lab[1], nxt)
             path = tuple(fmt_label(lv.label) for lv in stack)
-            parent = by_path.get(path[:-1], root)
+            parent = by_path.get(path[:-1], scope)
             h = headings[j] if j < len(headings) else ""
             # a second heading belongs to the innermost label when two labels share one <P>
             if len(headings) == 2 and len(labels) == 2:
@@ -389,12 +430,8 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
             elif len(headings) == 1 and j > 0:
                 h = ""
             own_head = h
-            pid = prefix + "".join(path)
-            if pid in {d.id for d in drafts}:
-                n = 2
-                while f"{pid}[dup-{n}]" in {d.id for d in drafts}:
-                    n += 1
-                pid = f"{pid}[dup-{n}]"
+            pid = scope.id + "".join(path)
+            pid += duplicate_suffix(pid)
             inherited = [x for x in parent.headings if x]
             nearest = own_head or next(iter(inherited), sec_heading)
             kindp = "rule"
@@ -402,7 +439,7 @@ def segment_section(div, title: str, as_of: str, source_url: str) -> list[Draft]
                 kindp = "definition"
             d = Draft(
                 id=pid,
-                path=[section, *list(path)],
+                path=[*scope.path, *path],
                 kind=kindp,
                 heading=nearest,
                 text="",
@@ -567,9 +604,21 @@ class EcfrResolver(Resolver):
 _BULK_CACHE: dict[str, object] = {}
 
 
-def _versions(fetcher, title: str, section: str) -> list[dict]:
-    resp = fetcher.get(VERSIONS_URL.format(title=title, section=section), accept="application/json")
+def _versions(fetcher, title: str, query: str) -> list[dict]:
+    resp = fetcher.get(f"{VERSIONS_URL.format(title=title)}?{query}", accept="application/json")
     return json.loads(resp.content)["content_versions"]
+
+
+def _bulk_xml(fetcher, title: str):
+    url = BULK_URL.format(title=title)
+    resp = fetcher.get(url, accept="application/xml")
+    key = f"{url}|{resp.retrieved_at}"
+    tree = _BULK_CACHE.get(key)
+    if tree is None:
+        tree = etree.fromstring(resp.content, etree.XMLParser(huge_tree=True, recover=True))
+        _BULK_CACHE.clear()
+        _BULK_CACHE[key] = tree
+    return tree, resp
 
 
 def _find_section(tree, section: str):
@@ -580,9 +629,65 @@ def _find_section(tree, section: str):
     return None
 
 
+def _ingest_appendix(
+    fetcher, title: str, part: str, label: str, as_of: date | None
+) -> tuple[list[dict], DocMeta]:
+    name = f"Appendix {label}"
+    doc = f"{title} CFR Part {part} {name}"
+    identifier = f"{name} to Part {part}"
+    versions = [
+        v
+        for v in _versions(fetcher, title, f"part={part}")
+        if v.get("type") == "appendix"
+        and v.get("title") == title
+        and v.get("part") == part
+        and not v.get("subpart")
+        and v.get("identifier") == identifier
+    ]
+    if not versions or any(not v.get("date") for v in versions):
+        raise LookupError(f"missing eCFR appendix version date for {doc}")
+    # Bulk XML has only today's text. Never pair it with an earlier or removed version.
+    latest = max(v["date"] for v in versions)
+    if any(v.get("removed") for v in versions if v["date"] == latest):
+        raise LookupError(f"{doc} was removed on {latest}")
+    if as_of is not None and as_of.isoformat() < latest:
+        raise LookupError(f"{doc} as of {as_of}: only the current version ({latest}) is available")
+
+    tree, resp = _bulk_xml(fetcher, title)
+    matches = tree.xpath(
+        "//*[@TYPE='PART' and @N=$part]/*[@TYPE='APPENDIX' and @N=$name]",
+        part=part,
+        name=name,
+    )
+    if len(matches) != 1:
+        raise LookupError(f"expected one direct match for {doc} in eCFR XML, found {len(matches)}")
+    div = matches[0]
+    if not any(plain(flatten(p)) for p in div.iter("P", "FP")):
+        raise LookupError(f"{doc} has no text paragraphs in eCFR XML")
+
+    meta = DocMeta(
+        source="ecfr",
+        doc=doc,
+        as_of=latest,
+        retrieved_at=resp.retrieved_at,
+        licence=LICENCE,
+        notes=[f"content from {resp.final_url}"],
+    )
+    url = f"https://www.ecfr.gov/current/title-{title}/part-{part}/appendix-{quote(identifier)}"
+    key = f"{part}-app{label}"
+    drafts = segment_section(div, title, latest, url, root_key=key)
+    return finalize(drafts, meta, EcfrResolver(title, key)), meta
+
+
 def ingest(doc: str, *, as_of: date | None = None, fetcher) -> tuple[list[dict], DocMeta]:
+    if match := _APPENDIX_DOC.fullmatch(doc):
+        title, part, label = match.groups()
+        return _ingest_appendix(fetcher, title, part, label.upper(), as_of)
+
     title, section = parse_doc(doc)
-    versions = [v for v in _versions(fetcher, title, section) if v.get("identifier") == section]
+    versions = [
+        v for v in _versions(fetcher, title, f"section={section}") if v.get("identifier") == section
+    ]
     if not versions:
         raise LookupError(f"eCFR has no versions for {doc}")
     dated = sorted({v["date"] for v in versions if not v.get("removed")})
@@ -607,14 +712,7 @@ def ingest(doc: str, *, as_of: date | None = None, fetcher) -> tuple[list[dict],
                 f"{doc} as of {as_of}: historical eCFR text needs /api/versioner/v1/full/, which "
                 f"ecfr.gov robots.txt disallows; only the current version ({latest}) is available"
             )
-        url = BULK_URL.format(title=title)
-        resp = fetcher.get(url, accept="application/xml")
-        key = f"{url}|{resp.retrieved_at}"
-        tree = _BULK_CACHE.get(key)
-        if tree is None:
-            tree = etree.fromstring(resp.content, etree.XMLParser(huge_tree=True, recover=True))
-            _BULK_CACHE.clear()
-            _BULK_CACHE[key] = tree
+        tree, resp = _bulk_xml(fetcher, title)
         div = _find_section(tree, section)
         source_url = SECTION_URL.format(title=title, section=section)
     if div is None:

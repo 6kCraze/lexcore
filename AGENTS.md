@@ -33,12 +33,14 @@ codex mcp add lexcore -- uv run --project /path/to/lexcore lexcore mcp
 
 | tool | answers |
 |---|---|
-| `get_provision` | one provision by id: verbatim text (null if withheld), sha256 and whether it re-hashes, source URL, licence, markers, Lean name, citers |
+| `get_provision` | one provision by id: verbatim text (null if withheld), sha256 and whether it re-hashes, source URL, licence, markers, Lean name, citers, and `children` (ids of its direct sub-provisions, in document order) |
+| `diff_versions` | two kept versions of one provision (`from`/`to` are `as_of` dates, default oldest/newest): both texts (null if withheld), hashes, `as_of` dates and a unified diff; says so explicitly when only one version is kept |
 | `search_provisions` | provisions containing every query word; filter by `source` or `jurisdiction` |
 | `list_observations` | observations by module prefix, provision (and its sub-provisions) or id |
 | `check_marker_coverage` | every carve-out marker in the provisions a module pins, with the observations that may account for it |
 | `coverage_summary` | per jurisdiction: documents, provisions, modules, observations, register tier |
 | `drift_status` | `as_of`, `checked_at` and staleness of each document |
+| `verify_refs` | check `lexcore-ref/1` references (one JSON object or JSON Lines): each as `ok`, `changed`, `unknown` or `malformed` and a summary, the same as `lexcore verify-ref --json` |
 
 The Claude Code and Codex plugin in this repository (`.claude-plugin/`, `.mcp.json`, `skills/`)
 installs this server with three skills: cite a provision, check marker coverage, and author a
@@ -107,10 +109,12 @@ uv run lexcore registry --export && git diff --exit-code index/registry.json
 ```
 corpus/                 verbatim provisions + MANIFEST.json
 src/lexcore/            corpus.py, hashing.py, verify.py, drift.py, leangen.py, registry.py, cli.py,
-                        lookup.py (read-only queries), mcp.py (lexcore mcp)
+                        lookup.py (read-only queries), mcp.py (lexcore mcp), checks.py
+                        (check-imports), guide.py (lexcore guide)
 src/lexcore/ingest/     connectors (sources/), segmenter, marker detector, polite fetcher
 Lexcore/                Core, Theorems, Lits, Audit, Provision, Observation; formalisations
 Lexcore/Corpus/         generated provision definitions
 index/registry.json     generated citations and observations
-scripts/                ExportRegistry.lean, AuditAxioms.lean, drift_issues.py
+scripts/                ExportRegistry.lean, AuditAxioms.lean, drift_issues.py, check_plugin.py,
+                        lean_rc.py, readme_assets.py
 ```

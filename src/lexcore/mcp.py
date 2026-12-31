@@ -20,6 +20,7 @@ from typing import Any, TextIO
 
 from . import __version__, registry
 from .lookup import Lookup
+from .refs import report, verify_refs
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -29,11 +30,14 @@ _OBSERVATIONS = "lexcore://observations/"
 INSTRUCTIONS = (
     "lexcore: financial regulation pinned to verbatim source text by sha256, formalised in Lean 4 "
     "with written observations on every interpretive choice. All tools are read-only lookups. "
-    "Quote legal text only from get_provision, always with its id and sha256; never paraphrase "
+    "Quote legal text only from get_provision or diff_versions, always with its id, "
+    "sha256 and as_of; never paraphrase "
     "it as a quote or compute a hash yourself. Provisions with store_text=false have their text "
     "withheld under their licence: cite them by id and hash only. A container=true provision has "
     "no text of its own (its text is in its children); its sha256 is derived from its children's "
-    "ids and hashes. Formalisations are readings of "
+    "ids and hashes. A provision whose text ends mid-sentence is an opening clause continued "
+    "in its children (get_provision lists their ids): fetch and quote them together, and never "
+    "call such text truncated. Formalisations are readings of "
     "the text, not legal advice, and have had no legal review unless a module says so."
 )
 
@@ -58,10 +62,27 @@ TOOLS: list[dict] = [
         "description": (
             "One corpus provision by id, e.g. 'legislation-uk:ukpga/2000/8/section/21(3)': "
             "verbatim text (null if withheld under its licence), sha256 and whether it re-hashes, "
-            "source URL, as_of, licence and attribution, carve-out markers, the Lean name, and "
-            "the formalisations and observations that cite it."
+            "source URL, as_of, licence and attribution, carve-out markers, the Lean name, "
+            "the formalisations and observations that cite it, and children: the ids of its "
+            "direct sub-provisions in document order. Text that ends mid-sentence (e.g. with "
+            "'to', '—', ':' or 'if') is an opening clause continued in its children: fetch them "
+            "and quote them together."
         ),
         "inputSchema": _schema({"id": _STR}, ("id",)),
+    },
+    {
+        "name": "diff_versions",
+        "title": "Diff two kept versions of a provision",
+        "description": (
+            "Compare two kept versions of one provision by id: both texts (null if withheld "
+            "under their licence), both sha256 hashes, both as_of dates and a unified diff. "
+            "'from' and 'to' are as_of dates (e.g. '2026-07-15'); omit them for the oldest "
+            "and newest kept versions. If only one version is kept, the result says so "
+            "explicitly (single_version) instead of inventing a comparison. The diff is null "
+            "when either side's text is withheld (store_text=false) or is a container; "
+            "'changed' still reports whether the hashes differ."
+        ),
+        "inputSchema": _schema({"id": _STR, "from": _STR, "to": _STR}, ("id",)),
     },
     {
         "name": "search_provisions",
@@ -118,6 +139,21 @@ TOOLS: list[dict] = [
             "confirmed within 'days', default 30). Read from the manifest; nothing is fetched."
         ),
         "inputSchema": _schema({"days": _INT}),
+    },
+    {
+        "name": "verify_refs",
+        "title": "Verify stored citation references (lexcore-ref/1)",
+        "description": (
+            "Check stored lexcore-ref/1 citation references against the corpus. 'references' "
+            "is one JSON object or JSON Lines, each with required id and sha256 (64 lowercase "
+            "hex characters) and optional schema (lexcore-ref/1), doc, as_of, content_digest, "
+            "source_url and licence. Returns each reference as ok (id in the corpus and sha256 "
+            "matches), changed (sha256 differs), unknown (id not in the corpus) or malformed "
+            "(with line and reason), plus a summary; the result has the same shape as "
+            "'lexcore verify-ref --json'. Unknown fields are ignored. Never returns provision "
+            "text."
+        ),
+        "inputSchema": _schema({"references": _STR}, ("references",)),
     },
 ]
 
@@ -181,6 +217,20 @@ class Server:
             )
         return rec
 
+    def tool_diff_versions(self, id: str, **kw: str) -> dict:
+        # 'from' is a keyword, so it arrives through **kw.
+        try:
+            rec = self.lookup.diff_versions(id, kw.get("from"), kw.get("to"))
+        except ValueError as e:
+            raise ToolError(str(e)) from e
+        if rec is None:
+            near = self.lookup.suggest(id)
+            raise ToolError(
+                f"no provision {id!r} in the corpus"
+                + (f"; nearest ids: {', '.join(near)}" if near else "")
+            )
+        return rec
+
     def tool_search_provisions(
         self, query: str, source: str | None = None, jurisdiction: str | None = None, limit=20
     ) -> dict:
@@ -205,6 +255,12 @@ class Server:
 
     def tool_drift_status(self, days: int = 30) -> dict:
         return self.lookup.drift_status(days)
+
+    def tool_verify_refs(self, references: str) -> dict:
+        results = verify_refs(self.corpus, references)
+        if not results:
+            raise ToolError("no references")
+        return report(results)
 
     # -- resources --------------------------------------------------------------------------
 

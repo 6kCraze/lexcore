@@ -7,6 +7,95 @@ Lake package, the Python package and the agent plugin. Release tags are `v0.x.y`
 
 ## Unreleased
 
+- Add `lexcore eval <module> --facts facts.json`: a general evaluator that runs any
+  formalisation's pack on a JSON facts file through the shared `Lexcore.Eval` module, printing
+  the pack, verdict, per-rule results and `unknown_facts` as JSON (or `--text`), with exit
+  codes 0 compliant or not applicable, 1 violation, 2 input error, 3 escalate.
+  `scripts/EvalMiFID2Art16_7.lean` is now a thin wrapper over the same code path, and
+  `docs/integrations/facts-eval.md` documents the command (#193).
+- Add a skill-triggering eval for the Claude Code plugin: `evals/skill-triggering/prompts.jsonl`
+  (10 prompts per skill, 10 negatives), `scripts/eval_skill_triggering.py` (headless `claude -p`
+  runs with the plugin loaded; records the `Skill` call and the MCP tools used) and the
+  committed `results.jsonl` and `RESULTS.md` — each skill 10/10, no negative prompt loads a
+  skill. `lexcore-formalise`'s description now names the regimes and worked examples, which
+  fixed the two prompts that missed before (8/10) (#82).
+- Read part-level appendices in the eCFR connector and document their IDs in `SEMANTICS.md` (#171).
+- Formalise MiFID II Article 16(7) recording, notification, telephone-service, private-equipment,
+  durable-medium, client-access and retention duties in `Lexcore/EU/MiFID2/Art16_7.lean`, with
+  observations and a JSON facts-file evaluator documented in
+  [`docs/integrations/mifid2-art16-7.md`](docs/integrations/mifid2-art16-7.md) (#188).
+- Add the read-only MCP tool `verify_refs`, which checks `lexcore-ref/1` references and returns
+  the same report as `lexcore verify-ref --json` because it uses the same code. `llms.txt` now
+  lists `verify-ref` in the CLI commands (#111).
+- Register four EU, UK and US recording and record-keeping sources for voicegate and refresh the coverage counts (#187).
+- Add the `lexcore-ref/1` citation-reference schema (`schemas/lexcore-ref-1.json`) and
+  `lexcore verify-ref`, which reports each stored reference as `ok`, `changed`, `unknown` or
+  `malformed` and exits `0`, `1` or `2` (`2` takes precedence over `1`). Unknown fields are
+  ignored; consumer fields should use an `x_` prefix. Documented in SEMANTICS.md and
+  `lexcore guide` (#111).
+- Split the Lake build into `LexcoreCore` (semantics, provision and observation modules)
+  and `LexcoreCorpus` (generated corpus and jurisdiction formalisations). `Lexcore` keeps
+  its existing umbrella imports for one release; downstream projects should migrate to
+  the core or corpus modules they need. See the
+  [library layout](docs/ecosystem/lake-reservoir.md#library-layout-for-downstream-users) (#59).
+- Add a reproducible identifier crosswalk between lexcore's 37 pinned 17 CFR sections
+  and lean-us-law. The [report](docs/ecosystem/lean-us-law-crosswalk.md) and
+  [full JSON mapping](docs/ecosystem/lean-us-law-crosswalk.json) record section ids,
+  lean-us-law statuses and subdivision paths, and mark source hashes as unavailable
+  from lean-us-law (#78).
+- Verify all 938 pinned 17 CFR provision hashes against official eCFR versioner XML.
+  All reproduce at lexcore's `as_of` dates; 937 match the 2026-12-03 edition and
+  40.11's section root differs at that earlier edition. See the
+  [hash report](docs/ecosystem/lean-us-law-hashes.md) and
+  [JSON](docs/ecosystem/lean-us-law-hashes.json) (#78).
+- Add a nested `lint/` package using Batteries' `runLinter`, wired into CI, and enable core
+  `linter.missingDocs` for `Lexcore` with explicit legacy-module exemptions. The root
+  `lakefile.toml` remains dependency-free (#63).
+- Add an independent Lean kernel-replay CI job using `lean-action` with `--wfail`, axiom audit,
+  `leanchecker` and `nanoda`. It fails if `nanoda` stops reporting success (#61).
+- Pin EU MAR (Regulation (EU) No 596/2014, CELEX 32014R0596) through the eurlex connector:
+  633 provisions, consolidated 2026-06-05 (#106).
+
+- Record the core-only runtime dependency decision as
+  [ADR 0001](docs/adr/0001-no-runtime-dependencies.md), with a CI guard that rejects a root
+  Lake `[[require]]` while leaving nested tooling packages exempt (#58).
+- Add the read-only MCP tool `diff_versions`: two kept versions of one provision (both texts,
+  hashes, `as_of` dates and a unified diff), reporting explicitly when only one version is
+  kept and never returning withheld (`store_text: false`) text (#83).
+- Add a weekly, advisory Lean release-candidate canary that builds against the newest `-rcN`
+  newer than the pinned stable toolchain, and skips cleanly when none is available (#81).
+- Generated corpus `Provision` docstrings now lead with the citation, source URL and `sha256`,
+  followed by the provision's verbatim text for searchable API documentation (#64).
+- Keep numbered paragraphs under their own unnumbered eCFR definitions when numbering
+  restarts, as in 17 CFR 40.1 (#166).
+
+- Pin 14 CFTC sections from 17 CFR Parts 38 and 40 for designated contract markets and
+  product review, including event contracts. Section 40.1 now has separate IDs for all eight
+  definitions. Add both parts to the US register. Part 38 Appendix C remains unpinned (#115).
+
+- Close the remaining `check_marker_coverage` gaps: mark the MiCA Art 89(4) knowledge condition as a
+  scope observation and the Rule 15c3-5 (f) Commission exemption as a carve-out observation (#85).
+- Formalise MiCA Title VI (Arts 89, 91 and 92: insider dealing, market manipulation, prevention and
+  detection) in `Lexcore/EU/MiCA/TitleVI.lean` and SEC Rule 15c3-5 (market access risk controls) in
+  `Lexcore/US/CFR17/Rule15c3_5.lean`, with observations (#108).
+- Rule 15c3-5: split the (d) direct-control requirement into the (c)(1) and (c)(2) controls, so
+  the (d)(1) allocation is an exception to the (c)(2) controls only; add `allocation_does_not_excuse_c1`.
+- Pin MiFID II Art 17 (CELEX 32014L0065) and Commission Delegated Regulation (EU) 2017/589
+  (RTS 6 on algorithmic trading, CELEX 32017R0589) from the EUR-Lex connector, and add the
+  `eu-mifid2-rts6` register entry (#107).
+- Read user-saved India Code sections offline from `LEXCORE_INDIACODE_DIR`. Current and
+  legacy Act links identify the same local file. Only hashes and metadata are kept (#35).
+
+- The `lexcore-cite` skill treats a provision whose text ends mid-sentence (without closing
+  punctuation, or with "—", ":" or "if") as an opening clause: it fetches the provision's
+  `children` and quotes them together, and never calls the text truncated without checking them
+  (#86). `get_provision`, the server instructions, `lexcore guide`, AGENTS.md and the
+  agent-harness guide now document `children`, the ids of a provision's direct sub-provisions in
+  document order, and the MCP tests cover it with FSMA s21(1) and its paragraphs (a) and (b).
+- README: the alt text of the terminal image now gives the counts the image shows, 40 documents
+  and 12,160 provisions verified (#137).
+- `llms.txt`, README and AGENTS.md: the command list and the layout blocks name every command,
+  formalisation, module and script (#148).
 - `lexcore list --stale` and `drift_status` now flag future check dates as stale (#5).
 
 - Draft formalisation of the Rule 203(b)(1) locate and documentation requirements,

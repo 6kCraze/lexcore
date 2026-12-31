@@ -15,8 +15,8 @@ server is read-only: it writes nothing, fetches nothing from the network and run
 | Gemini CLI, Antigravity CLI | MCP server | [`gemini mcp add`](#gemini-cli) |
 
 The MCP tools: `get_provision`, `search_provisions`, `list_observations`,
-`check_marker_coverage`, `coverage_summary` and `drift_status` (see
-[AGENTS.md](../../AGENTS.md#look-things-up-over-mcp-lexcore-mcp)). The server's instructions
+`check_marker_coverage`, `coverage_summary`, `drift_status`, `verify_refs` and `diff_versions`
+(see [AGENTS.md](../../AGENTS.md#look-things-up-over-mcp-lexcore-mcp)). The server's instructions
 carry the citation rules, so harnesses without skills still get them.
 
 The skills:
@@ -112,6 +112,8 @@ the skills, or paste this into your project's `AGENTS.md`:
 Use the lexcore MCP tools. Quote legal text only from `get_provision`, verbatim, with its id,
 sha256, `as_of` and `source_url`; never from memory, and never compute or edit a hash. If
 `sha256_verified` is null the text is withheld under its licence: cite the id and hash only.
+If the text ends mid-sentence (for example with "to", "—", ":" or "if"), it is an opening clause:
+fetch each id in its `children` and quote them together; never call it truncated.
 Find ids with `search_provisions`. lexcore's observations are readings of the text, not legal
 advice, and have had no legal review unless a module says so.
 ```
@@ -191,12 +193,24 @@ Contains public sector information licensed under the Open Government Licence v3
 The same request through `codex exec` with the plugin installed made the same `get_provision`
 call on the `lexcore` server and quoted the same text and hash.
 
+## Skill-triggering eval
+
+Do the skills load for the right requests and not for others?
+[`evals/skill-triggering/prompts.jsonl`](../../evals/skill-triggering/prompts.jsonl) holds 40
+prompts (10 per skill, 10 negatives) and
+[`scripts/eval_skill_triggering.py`](../../scripts/eval_skill_triggering.py) runs each one headless
+with the plugin loaded, recording the `Skill` call and the MCP tools used. The current results
+are in [`evals/skill-triggering/RESULTS.md`](../../evals/skill-triggering/RESULTS.md) with the raw
+records in `results.jsonl`; [`evals/skill-triggering/README.md`](../../evals/skill-triggering/README.md)
+says how to run it locally (it needs an authenticated `claude` CLI, so it is not a CI job).
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | The `lexcore` MCP server shows as failed | Run `command -v lexcore` in a new shell and install it if missing (see [Install lexcore](#install-lexcore)). GUI apps may not see your shell's `PATH`: set `LEXCORE_BIN` (plugin) or use the absolute path as `command`. |
 | A provision you expect is not found | It may not be pinned yet: `coverage_summary` lists what is. An old install has an old corpus: upgrade it. |
+| `text` ends mid-sentence (FSMA s21(1) ends "inducement to") | It is an opening clause whose paragraphs are separate provisions. Fetch each id in `children` and quote them together. Only `sha256_verified: false` means the corpus copy is damaged. |
 | `text` is null | The source's licence does not allow redistribution (`store_text: false`). Cite the id, hash and `source_url`. |
 | Observations or coverage are empty | The server is reading a corpus without `index/registry.json` next to it. Reinstall lexcore, or run the agent inside a checkout. |
 | `sha256_verified` is false | The corpus copy is corrupted. Reinstall, and report it if it persists. |

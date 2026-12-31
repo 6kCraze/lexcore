@@ -24,8 +24,10 @@ GUIDE: dict[str, Any] = {
     ),
     "exit_codes": {
         "0": "success (verify: corpus intact; fetch: no drift; registry --check: consistent)",
-        "1": "a check failed (hash mismatch, drift, stale generated files, unknown id)",
-        "2": "usage error",
+        "1": "a check failed (hash mismatch, drift, stale generated files, unknown id; "
+        "verify-ref: a reference is changed or unknown)",
+        "2": "usage error (verify-ref: the input can't be read, a line is malformed or there "
+        "are no references; this takes precedence over 1, because the batch was not fully checked)",
         "3": "fetch: no drift found, but some document must be checked by hand (403/429)",
     },
     "global_options": {
@@ -39,6 +41,14 @@ GUIDE: dict[str, Any] = {
             "name": "verify",
             "usage": "lexcore [--corpus DIR] verify [--json]",
             "does": "Re-hash every provision and manifest entry against corpus/MANIFEST.json.",
+        },
+        {
+            "name": "verify-ref",
+            "usage": "lexcore [--corpus DIR] verify-ref [FILE|-] [--json]",
+            "does": "Check stored lexcore-ref/1 citation references (one JSON object or JSON "
+            "Lines; stdin without FILE or with -) against the corpus: ok, changed (sha256 "
+            "differs), unknown (id not in the corpus) or malformed. Unknown fields are ignored. "
+            "Never prints provision text.",
         },
         {
             "name": "list",
@@ -55,7 +65,8 @@ GUIDE: dict[str, Any] = {
             "name": "show",
             "usage": "lexcore show <provision-id> [--json]",
             "does": "One provision: verbatim text, sha256 (re-checked), source URL, licence, "
-            "carve-out markers, its Lean name, and the formalisations that cite it.",
+            "carve-out markers, its Lean name, the formalisations that cite it, and the ids of "
+            "its direct sub-provisions (children).",
         },
         {
             "name": "fetch",
@@ -82,6 +93,15 @@ GUIDE: dict[str, Any] = {
             "does": "Print the observations recorded in the registry as text or Markdown.",
         },
         {
+            "name": "eval",
+            "usage": "lexcore eval <module> --facts FILE.json [--text]",
+            "does": "Evaluate a formalisation's pack on a JSON facts file through its Lean code: "
+            "one JSON report (pack, verdict, per-rule fires, unknown_facts), or --text for the "
+            "rule-by-rule form. A fact absent or null stays unknown. Exit codes: 0 compliant or "
+            "not applicable, 1 violation, 2 input error, 3 escalate. Needs lake on PATH and a "
+            "lake build.",
+        },
+        {
             "name": "check-imports",
             "usage": "lexcore check-imports",
             "does": "Check that every Lean file under Lexcore/ is imported from Lexcore.lean, and "
@@ -92,7 +112,8 @@ GUIDE: dict[str, Any] = {
             "name": "mcp",
             "usage": "lexcore mcp",
             "does": "Read-only MCP server on stdio: get_provision, search_provisions, "
-            "list_observations, check_marker_coverage, coverage_summary, drift_status. Writes "
+            "list_observations, check_marker_coverage, coverage_summary, drift_status, "
+            "diff_versions. Writes "
             "nothing, fetches nothing, runs no Lean.",
         },
         {"name": "guide", "usage": "lexcore guide [--json]", "does": "This guide."},
