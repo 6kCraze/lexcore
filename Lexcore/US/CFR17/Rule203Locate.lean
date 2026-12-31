@@ -30,6 +30,7 @@ open Lexcore.Corpus.Ecfr.CFR17_242_203
 
 /-! ## Pinned citations -/
 
+/-- Source pins used by the locate model and its observations. -/
 @[citations] def citations : List Pin := [
   pin s242_203_b_1 "bbb7fc627ff0cf66c6679c40145d0acc10eeb4a1a64053e9fe4875e9027ca799",
   pin s242_203_b_1_i "da9c9ef6fdd7ddd1542801da8c548b446075d1d67e16b1c7cbf62039f928f83e",
@@ -58,6 +59,7 @@ def reasonableGrounds : Nat := 4
 /-- Compliance with (b)(1) was documented by the time of the action, as in (b)(1)(iii). -/
 def documented : Nat := 5
 
+/-- Input declarations for the locate model, ordered by fact index. -/
 def facts : List FactDecl := [
   ⟨"action.covered_equity_short_sale", .bool⟩,
   ⟨"locate.paragraph_b2_exception_applies", .bool⟩,
@@ -66,13 +68,17 @@ def facts : List FactDecl := [
   ⟨"locate.reasonable_grounds_for_due_date", .bool⟩,
   ⟨"locate.compliance_documented", .bool⟩]
 
+/-- Applicability condition requiring a covered action and both carve-outs to be absent. -/
 def scope : Cond := .all [
   .bool coveredAction true, .bool paragraphException false, .bool commissionExemption false]
 
+/-- Alternative borrow or reasonable-grounds inputs establishing a locate basis. -/
 def locateBasis : Cond := .any [.bool borrowedOrArranged true, .bool reasonableGrounds true]
 
+/-- A qualifying locate basis together with documented compliance. -/
 def locateSatisfied : Cond := .all [locateBasis, .bool documented true]
 
+/-- Draft rule evaluating whether the locate and documentation conditions hold. -/
 def locateRequirement : Rule where
   id := "us.203.b1.locate"
   title := "Equity short sale without a documented locate basis"
@@ -81,6 +87,7 @@ def locateRequirement : Rule where
   applies := .all []
   violated := .not locateSatisfied
 
+/-- Draft evaluation pack for the scoped locate requirement. -/
 def pack : Pack where
   id := "us-rule-203-locate"
   facts := facts
@@ -90,6 +97,7 @@ def pack : Pack where
 
 /-! ## Observations -/
 
+/-- Records the interpretation of the covered action input. -/
 @[observation] def obsScope : Observation where
   id := "us.cfr17.rule203.covered-action"
   kind := .scope
@@ -103,6 +111,7 @@ def pack : Pack where
   effect := "The known action is required for applicability."
   affects := [``scope, ``coveredAction]
 
+/-- Records how the alternative locate bases combine with documentation. -/
 @[observation] def obsLocate : Observation where
   id := "us.cfr17.rule203.locate-and-record"
   kind := .carveOut
@@ -116,6 +125,7 @@ def pack : Pack where
   effect := "The rule fires when the conjunction of a locate basis and documentation is false."
   affects := [``locateSatisfied, ``locateRequirement]
 
+/-- Records the evidence requirement for a borrow or bona-fide arrangement. -/
 @[observation] def obsBorrow : Observation where
   id := "us.cfr17.rule203.borrow-or-arrange"
   kind := .ambiguity
@@ -129,6 +139,7 @@ def pack : Pack where
   effect := "A known qualifying borrow or arrangement establishes the first locate basis."
   affects := [``borrowedOrArranged, ``locateBasis]
 
+/-- Records the interpretation of reasonable grounds and delivery timing. -/
 @[observation] def obsGrounds : Observation where
   id := "us.cfr17.rule203.reasonable-grounds"
   kind := .ambiguity
@@ -142,6 +153,7 @@ def pack : Pack where
   effect := "A known qualifying assessment establishes the second locate basis."
   affects := [``reasonableGrounds, ``locateBasis]
 
+/-- Records documentation as an independent evidence input. -/
 @[observation] def obsDocumentation : Observation where
   id := "us.cfr17.rule203.documentation"
   kind := .ambiguity
@@ -155,6 +167,7 @@ def pack : Pack where
   effect := "Documentation is a separate conjunct."
   affects := [``documented, ``locateSatisfied]
 
+/-- Records exception applicability and the ordering of scope checks. -/
 @[observation] def obsParagraphException : Observation where
   id := "us.cfr17.rule203.paragraph-exceptions"
   kind := .carveOut
@@ -168,6 +181,7 @@ def pack : Pack where
   effect := "Both carve-outs are evaluated as part of scope before the locate rule. A known applicable carve-out excludes the action regardless of the other input. If no fact rules the action out and scope is still unknown, the verdict escalates."
   affects := [``paragraphException, ``scope]
 
+/-- Records the treatment of a Commission exemption input. -/
 @[observation] def obsCommission : Observation where
   id := "us.cfr17.rule203.commission-exemption"
   kind := .discretion
@@ -181,6 +195,7 @@ def pack : Pack where
   effect := "A known applicable grant excludes the action from this pack."
   affects := [``commissionExemption, ``scope]
 
+/-- Records the exclusion of separate close-out duties from this pack. -/
 @[observation] def obsCloseOut : Observation where
   id := "us.cfr17.rule203.separate-close-out"
   kind := .scope
@@ -194,6 +209,7 @@ def pack : Pack where
   effect := "The verdict addresses only (b)(1)."
   affects := [``pack]
 
+/-- Interpretive observations supporting this draft model. -/
 def observations : List Observation := [
   obsScope, obsLocate, obsBorrow, obsGrounds,
   obsDocumentation, obsParagraphException, obsCommission, obsCloseOut]
